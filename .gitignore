@@ -8,7 +8,9 @@
 *.ctxt
 
 # Mobile Tools for Java (J2ME)
+.idea/
 .mtj.tmp/
+target/
 
 # Package Files #
 *.jar

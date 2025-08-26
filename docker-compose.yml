@@ -1,0 +1,40 @@
+version: "3.9"
+services:
+  redis:
+    image: redis:7.2
+    ports:
+      - "6379:6379"
+
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: password
+    ports:
+      - "3306:3306"
+    command: ["--default-authentication-plugin=mysql_native_password"]
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.6.0
+    ports:
+      - "8474:8474"   # HTTP API
+      - "26379:26379" # 我们将为 redis 建一个代理端口
+    depends_on:
+      - redis
+    entrypoint: ["/bin/sh","-c",
+                 "toxiproxy-server & \n sleep 1 && \n toxiproxy-cli -h 0.0.0.0:8474 create redis -l 0.0.0.0:26379 -u redis:6379 && tail -f /dev/null"]
+
+  prometheus:
+    image: prom/prometheus
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus

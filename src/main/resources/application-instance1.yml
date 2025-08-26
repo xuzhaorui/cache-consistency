@@ -1,0 +1,8 @@
+server:
+  port: 8081
+app:
+  instance-id: A
+spring:
+  jpa:
+    properties:
+      hibernate.jdbc.time_zone: Asia/Shanghai
