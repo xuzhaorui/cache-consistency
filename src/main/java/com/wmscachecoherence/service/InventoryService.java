@@ -4,6 +4,8 @@ package com.wmscachecoherence.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wmscachecoherence.domain.CacheEntry;
 import com.wmscachecoherence.domain.InventoryItem;
+import com.wmscachecoherence.event.InvalidationEvent;
+import com.wmscachecoherence.event.InvalidationPublisher;
 import com.wmscachecoherence.repo.InventoryItemRepo;
 import com.wmscachecoherence.util.RequestContext;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -11,17 +13,12 @@ import io.micrometer.core.instrument.Timer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.listener.PatternTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
-import org.springframework.data.redis.listener.adapter.MessageListenerAdapter;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 
 import static com.wmscachecoherence.service.CacheKeys.*;
 
@@ -36,6 +33,7 @@ public class InventoryService {
   private final FaultSwitches fault;
   private final String channel;
   private final Timer invDelayTimer;
+  private final InvalidationPublisher kafkaPublisher;
   public InventoryService(InventoryItemRepo repo,
                           com.github.benmanes.caffeine.cache.Cache<Object, Object> l1,
                           StringRedisTemplate redis,
@@ -43,8 +41,9 @@ public class InventoryService {
                           MeterRegistry registry,
                           FaultSwitches fault,
                           RedisMessageListenerContainer listenerContainer,
-                          @Value("${app.pubsub.channel:cache_inv}") String channel) {
-    this.repo = repo; this.l1 = l1; this.redis = redis; this.om = om; this.registry = registry; this.fault = fault; this.channel = channel;
+                          @Value("${app.pubsub.channel:cache_inv}") String channel,
+                          @org.springframework.beans.factory.annotation.Autowired(required = false) InvalidationPublisher kafkaPublisher) {
+    this.repo = repo; this.l1 = l1; this.redis = redis; this.om = om; this.registry = registry; this.fault = fault; this.channel = channel; this.kafkaPublisher = kafkaPublisher;
     this.invDelayTimer = io.micrometer.core.instrument.Timer
             .builder("cache.invalidation.delay.ms").publishPercentileHistogram().register(registry);
     // 在构造器中完成订阅注册
@@ -150,6 +149,9 @@ public class InventoryService {
       redis.opsForValue().set(key, json);
       long ver = currentVersion(verKey);
       var msg = Map.of("type", type, "key", key, "ver", String.valueOf(ver), "ts", String.valueOf(System.currentTimeMillis()));
+      if (kafkaPublisher != null) {
+        kafkaPublisher.publish(new InvalidationEvent(key, ver, System.currentTimeMillis(), type));
+      }
       redis.convertAndSend(this.channel, om.writeValueAsString(msg));
     } catch (Exception e) { e.printStackTrace(); }
   }
