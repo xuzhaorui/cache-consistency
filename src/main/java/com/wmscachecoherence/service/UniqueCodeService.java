@@ -4,6 +4,8 @@ package com.wmscachecoherence.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wmscachecoherence.domain.CacheEntry;
 import com.wmscachecoherence.repo.UniqueCodeRepo;
+import com.wmscachecoherence.event.InvalidationEvent;
+import com.wmscachecoherence.event.InvalidationPublisher;
 import com.wmscachecoherence.util.RequestContext;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,6 +27,7 @@ public class UniqueCodeService {
   private final ObjectMapper om;
   private final MeterRegistry registry;
   private final String channel;
+  private final InvalidationPublisher kafkaPublisher;
 
   private record CodeDTO(String code, String status, long version, long ts) {}
 
@@ -33,8 +36,9 @@ public class UniqueCodeService {
                            StringRedisTemplate redis,
                            ObjectMapper om,
                            MeterRegistry registry,
-                           @Value("${app.pubsub.channel:cache_inv}") String channel) {
-    this.repo=repo; this.l1=l1; this.redis=redis; this.om=om; this.registry=registry; this.channel=channel;
+                           @Value("${app.pubsub.channel:cache_inv}") String channel,
+                           @org.springframework.beans.factory.annotation.Autowired(required = false) InvalidationPublisher kafkaPublisher) {
+    this.repo=repo; this.l1=l1; this.redis=redis; this.om=om; this.registry=registry; this.channel=channel; this.kafkaPublisher = kafkaPublisher;
   }
 
   public Optional<CodeDTO> get(String code) {
@@ -96,7 +100,10 @@ public class UniqueCodeService {
       redis.opsForValue().set(key, json);
       long ver = currentVersion(verKey);
       var msg = Map.of("type", type, "key", key, "ver", String.valueOf(ver), "ts", String.valueOf(System.currentTimeMillis()));
-      redis.convertAndSend("cache_inv", om.writeValueAsString(msg));
+      if (kafkaPublisher != null) {
+        kafkaPublisher.publish(new InvalidationEvent(key, ver, System.currentTimeMillis(), type));
+      }
+      redis.convertAndSend(this.channel, om.writeValueAsString(msg));
     } catch (Exception e) { e.printStackTrace(); }
   }
 }

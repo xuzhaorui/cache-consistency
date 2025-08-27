@@ -12,6 +12,25 @@ spring:
       host: localhost
       port: 6379
       timeout: 2000
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      acks: all
+      retries: 10
+      properties:
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 1
+    consumer:
+      group-id: cache_invalidator
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.trusted.packages: '*'
+      auto-offset-reset: latest
+      enable-auto-commit: false
+      max-poll-records: 256
 
 management:
   endpoints:
@@ -26,6 +45,9 @@ management:
 app:
   pubsub:
     channel: cache_inv
+  kafka:
+    enabled: true
+    topic: cache_invalidation
   cache:
     ttlSeconds: 60
     refreshSeconds: 10
